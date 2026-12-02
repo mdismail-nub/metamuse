@@ -21,6 +21,17 @@ inviting anyone.
   (Firestore → Rules), paste `firestore.rules` from the repo and Publish.
   Confirm the new version appears in the Rules history. Do not edit the
   rules in the console — the repo is the source of truth.
+- [ ] **Deploy the Firestore indexes.** The repo's
+  `firestore.indexes.json` declares 7 composite indexes, but until
+  2026-12-03 none of them existed in the live project — publishing a
+  routine failed with "The query requires an index" because the
+  `routines (scopeKey, version)` index was missing, and the lost-and-found
+  page needs `lost_found (status, createdAt)`. Either run
+  `firebase deploy --only firestore:indexes` from the repo (logged in as
+  the project owner), or create each index from the console's Indexes
+  page. The other 5 declared indexes are not used by current code
+  (equality-only or unused queries) — they can stay uncreated, but check
+  this list again before enabling any feature that filters + sorts.
 - [ ] **Re-run the checks after publishing:**
   `npm test` (83 pass, 1 skipped), `npx tsc --noEmit` clean,
   `npm run build` passes. Emulator suites: `/tmp/verify-rules-base.sh`
