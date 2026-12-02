@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Shell, RequireAuth } from '@/components/Shell';
 import { Button, Card, Input, Label, Select } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
@@ -16,6 +16,20 @@ function ProfileInner() {
   const [deptId, setDeptId] = useState(profile?.departmentId ?? user?.department_id ?? '');
   const [semNum, setSemNum] = useState<string>(profile?.semesterNumber !== undefined ? String(profile.semesterNumber) : user?.semester_number !== undefined ? String(user.semester_number) : '');
   const [sectionName, setSectionName] = useState(profile?.sectionName ?? user?.section_name ?? '');
+  // The auth profile loads asynchronously AFTER this component mounts, so
+  // the initial state above is usually built from the provisional identity
+  // (no placement) and would otherwise stay empty forever — the form
+  // showed blank placement even though the dashboard (reading the live
+  // profile) showed CSE / 3 / A. Sync each field from the loaded profile,
+  // but never overwrite a field the user has already edited.
+  const editedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!profile && !user) return;
+    if (!editedRef.current.has('name')) setName(profile?.fullName ?? user?.full_name ?? '');
+    if (!editedRef.current.has('deptId')) setDeptId(profile?.departmentId ?? user?.department_id ?? '');
+    if (!editedRef.current.has('semNum')) setSemNum(profile?.semesterNumber !== undefined ? String(profile.semesterNumber) : user?.semester_number !== undefined ? String(user.semester_number) : '');
+    if (!editedRef.current.has('sectionName')) setSectionName(profile?.sectionName ?? user?.section_name ?? '');
+  }, [profile, user]);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
@@ -117,7 +131,7 @@ function ProfileInner() {
     {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">{error}</div>}
     {msg && <p className="text-sm text-emerald-600">{msg}</p>}
     <Card className="space-y-4 p-5">
-      <div><Label>Full name</Label><Input value={name} onChange={e=>setName(e.target.value)} /></div>
+      <div><Label>Full name</Label><Input value={name} onChange={e=>{editedRef.current.add('name'); setName(e.target.value);}} /></div>
       <div><Label>Email</Label><Input value={user.email} disabled /></div>
       <div><Label>Role</Label><Input value={user.role} disabled /></div>
       {profile?.verificationStatus && <div><Label>Verification status</Label><Input value={profile.verificationStatus} disabled /></div>}
@@ -127,17 +141,17 @@ function ProfileInner() {
         <h2 className="pt-2 font-semibold">My placement</h2>
         {missingPlacement.length > 0 && <p className="text-sm text-amber-700 dark:text-amber-300">Complete your placement to see your schedule. Missing: <b>{missingPlacement.join(', ')}</b>.</p>}
         <div><Label>Department</Label>
-          <Select value={deptId} onChange={e=>{setDeptId(e.target.value); setSectionName('');}}>
+          <Select value={deptId} onChange={e=>{editedRef.current.add('deptId'); editedRef.current.add('sectionName'); setDeptId(e.target.value); setSectionName('');}}>
             <option value="">Select department…</option>
             {(db?.departments ?? []).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
           {db && db.departments.length === 0 && <p className="mt-1 text-xs text-slate-400">No departments in the local taxonomy yet — they are created when a routine is published.</p>}
         </div>
-        <div><Label>Semester</Label><Input type="number" min={1} max={12} value={semNum} onChange={e=>setSemNum(e.target.value)} placeholder="e.g. 3" /></div>
+        <div><Label>Semester</Label><Input type="number" min={1} max={12} value={semNum} onChange={e=>{editedRef.current.add('semNum'); setSemNum(e.target.value);}} placeholder="e.g. 3" /></div>
         <div><Label>Section</Label>
           {sections.length > 0
-            ? <Select value={sectionName} onChange={e=>setSectionName(e.target.value)}><option value="">Select section…</option>{sections.map(s=><option key={s.id} value={s.section_name}>{s.section_name}</option>)}</Select>
-            : <Input value={sectionName} onChange={e=>setSectionName(e.target.value)} placeholder="e.g. A" />}
+            ? <Select value={sectionName} onChange={e=>{editedRef.current.add('sectionName'); setSectionName(e.target.value);}}><option value="">Select section…</option>{sections.map(s=><option key={s.id} value={s.section_name}>{s.section_name}</option>)}</Select>
+            : <Input value={sectionName} onChange={e=>{editedRef.current.add('sectionName'); setSectionName(e.target.value);}} placeholder="e.g. A" />}
         </div>
       </>}
 
