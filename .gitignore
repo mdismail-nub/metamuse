@@ -6,3 +6,7 @@ out/
 *.log
 .DS_Store
 .tmp-excel-test/
+.tmp-rooms-test/
+.tmp-lostfound-test/
+.tmp-*-test/
+tsconfig.tsbuildinfo

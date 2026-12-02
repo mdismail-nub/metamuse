@@ -1,6 +1,7 @@
 'use client';
 import { Clock, MapPin, User } from 'lucide-react';
-import { DAYS, RoutineEntry, courseColor, timeToMinutes, todayDayName } from '@/lib/types';
+import { DAYS, RoutineEntry, courseColor, timeToMinutes } from '@/lib/types';
+import { DEFAULT_SETTINGS, campusDayName, minutesInCampusDay } from '@/lib/settings';
 import { formatTime } from '@/lib/excel';
 import { Card } from './ui';
 
@@ -19,9 +20,13 @@ export function ClassCard({ e, highlight }: { e: RoutineEntry; highlight?: 'curr
   </div>;
 }
 
-export function Timetable({ entries, showTodayOnly=false }: { entries: RoutineEntry[]; showTodayOnly?: boolean }) {
-  const today = todayDayName();
-  const nowMin = new Date().getHours()*60 + new Date().getMinutes();
+export function Timetable({ entries, showTodayOnly=false, timezone }: { entries: RoutineEntry[]; showTodayOnly?: boolean; timezone?: string }) {
+  // "Today" and "now" are resolved in the CAMPUS timezone, never the
+  // browser's local timezone (see lib/settings.ts).
+  const tz = timezone || DEFAULT_SETTINGS.campusTimezone;
+  const now = new Date();
+  const today = campusDayName(now, tz);
+  const nowMin = minutesInCampusDay({ ...DEFAULT_SETTINGS, campusTimezone: tz }, now);
   const days = showTodayOnly ? [today] : DAYS;
   const currentId = (() => {
     const t = entries.find(e => e.day===today && timeToMinutes(e.start_time) <= nowMin && nowMin < timeToMinutes(e.end_time));

@@ -1,37 +1,294 @@
 rules_version = '2';
 
-// MetaMuse Firestore rules.
-// Published routines (and their entries) are readable by anyone, so students
-// can view their timetable without signing in. Writes are restricted to
-// signed-in users (admins publish from the app); tighten this to an admin
-// allow-list / custom claim before opening the app to untrusted users.
-// Profiles are readable/writable only by their owner.
+// MetaMuse Firestore rules — DENY BY DEFAULT.
+//
+// Trusted identity: Firebase Auth + the profiles/{uid} document. The role
+// NEVER comes from the client (localStorage or a request field the user can
+// edit); isAdmin() reads the profile document server-side on every check.
+// The client helpers in lib/permissions.ts mirror these decisions for the
+// UI, but these rules are the authority — a client that lies is rejected.
+//
+// First-admin bootstrap (see docs/FIRST_ADMIN.md): rules cannot query for
+// "no admin exists", so the project owner seeds config/admin_allowlist in
+// the Firebase console. A listed email may then create their own profile
+// with role 'admin' (isAllowlisted()). Every other sign-up is forced to
+// role 'student' by the profile-create rule below.
+//
+// Teacher contact privacy: Firestore rules cannot filter fields per reader,
+// so phone/email/officeHours must NOT be relied on inside the teachers doc
+// for privacy. Contact details live in teachers/{id}/contact/{doc}, gated
+// by config/settings.teacherContactVisibility (public | students | hidden,
+// default students). The app layer additionally strips contact fields with
+// filterTeacherContact() in lib/permissions.ts before rendering.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // -------------------------------------------------------------- helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isSelf(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function profileDocExists() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return profileDocExists()
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == 'admin';
+    }
+    // True when the caller's verified Auth email is on the allowlist.
+    // The allowlist doc itself is readable only by a listed email, so a
+    // denied read here is itself the answer "not allowlisted".
+    function isAllowlisted() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/config/admin_allowlist)
+        && request.auth.token.email
+          in get(/databases/$(database)/documents/config/admin_allowlist).data.emails;
+    }
+    // Teacher-contact visibility setting; defaults to 'students' when the
+    // settings doc / field is missing.
+    function contactVisibility() {
+      return exists(/databases/$(database)/documents/config/settings)
+          && get(/databases/$(database)/documents/config/settings).data.teacherContactVisibility is string
+        ? get(/databases/$(database)/documents/config/settings).data.teacherContactVisibility
+        : 'students';
+    }
+    function contactVisibleToCaller() {
+      return contactVisibility() == 'public'
+        || (contactVisibility() == 'students' && isSignedIn());
+    }
+    function isOwnerOf(data) {
+      return isSignedIn()
+        && (data.userId == request.auth.uid || data.profileId == request.auth.uid);
+    }
+    function validRole(role) {
+      return role in ['admin', 'teacher', 'student'];
+    }
+    function validVerificationStatus(status) {
+      return status == null
+        || status in ['pending', 'approved', 'rejected', 'suspended'];
+    }
+
+    // -------------------------------------------------------------- profiles
+    // A user reads/updates ONLY their own doc. Role / verificationStatus
+    // changes are admin-only; a self-update may touch only display fields
+    // and must leave role + verificationStatus untouched.
+    match /profiles/{userId} {
+      allow get: if isSelf(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSelf(userId)
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.fullName is string
+        && request.resource.data.role in ['student', 'admin']
+        && (request.resource.data.role == 'student' || isAllowlisted())
+        && (request.resource.data.role == 'admin'
+          ? (request.resource.data.verificationStatus == null
+            || request.resource.data.verificationStatus == 'approved')
+          : (request.resource.data.verificationStatus == null
+            || request.resource.data.verificationStatus == 'pending'))
+        && request.resource.data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'role', 'departmentId',
+          'semesterNumber', 'sectionId', 'sectionName', 'photoUrl',
+          'verificationStatus', 'createdAt',
+        ]);
+      allow update: if isSelf(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName', 'email', 'departmentId', 'semesterNumber',
+          'sectionId', 'sectionName', 'photoUrl',
+        ]);
+      allow update: if isAdmin()
+        && validRole(request.resource.data.role)
+        && validVerificationStatus(request.resource.data.verificationStatus)
+        && request.resource.data.email is string
+        && request.resource.data.fullName is string;
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------- routines
+    // Published routines are readable by anyone (students browse without
+    // signing in). Admins may also read drafts/archived routines (needed
+    // for rollback and for the publish transaction to read the previous
+    // version). All writes are admin-only, with field validation.
+    // scopeKey is REQUIRED: the publish path always writes it.
+    function validRoutine(data) {
+      return data.title is string
+        && data.status in ['draft', 'published', 'archived']
+        && data.version is number
+        && data.scopeKey is string;
+    }
     match /routines/{routineId} {
-      allow read: if resource.data.status == 'published';
-      allow write: if request.auth != null;
+      allow read: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin() && validRoutine(request.resource.data);
+      allow update: if isAdmin() && validRoutine(request.resource.data);
+      allow delete: if isAdmin();
 
       match /entries/{entryId} {
-        allow read: if get(/databases/$(database)/documents/routines/$(routineId)).data.status == 'published';
-        allow write: if request.auth != null;
+        allow read: if get(/databases/$(database)/documents/routines/$(routineId)).data.status == 'published' || isAdmin();
+        allow create, update, delete: if isAdmin();
       }
     }
-    match /profiles/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+    // ---------------------------------------------------------- routine_locks
+    // One lock doc per scope (routine_locks/{scopeKey}) is the source of
+    // truth for "current published routine + version" and serialises
+    // concurrent publishes inside the publish transaction. Admin-only:
+    // no client other than the publish path may read or write it.
+    match /routine_locks/{scopeKey} {
+      allow read, write: if isAdmin();
     }
-    // Admin-managed reference data: public read, signed-in write (MVP).
+
+    // ------------------------------------------- reference data (admin write)
     match /departments/{docId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string
+        && (request.resource.data.code == null || request.resource.data.code is string);
+      allow delete: if isAdmin();
+    }
+    match /semesters/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && (request.resource.data.semester_number is number
+          || request.resource.data.semesterNumber is number);
+      allow delete: if isAdmin();
+    }
+    match /sections/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && (request.resource.data.section_name is string
+          || request.resource.data.sectionName is string);
+      allow delete: if isAdmin();
     }
     match /courses/{docId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && (request.resource.data.course_code is string
+          || request.resource.data.courseCode is string)
+        && (request.resource.data.course_name is string
+          || request.resource.data.courseName is string);
+      allow delete: if isAdmin();
     }
-    match /teachers/{docId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    match /rooms/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string;
+      allow delete: if isAdmin();
     }
+
+    // -------------------------------------------------------------- teachers
+    // Listable only once verificationStatus == 'approved' (anyone may read
+    // an approved teacher), or by the owner / an admin. Owners may update
+    // ONLY the permitted fields — never verificationStatus. Admins may
+    // write everything, including approve / reject / suspend.
+    match /teachers/{teacherId} {
+      allow read: if resource.data.verificationStatus == 'approved'
+        || isOwnerOf(resource.data)
+        || isAdmin();
+      allow create: if isOwnerOf(request.resource.data)
+        && request.resource.data.verificationStatus == 'pending';
+      allow update: if isOwnerOf(resource.data)
+        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'designation', 'office', 'officeHours', 'phone', 'coursesTaught',
+        ]);
+      allow update: if isAdmin()
+        && validVerificationStatus(request.resource.data.verificationStatus);
+      allow delete: if isAdmin();
+
+      // Contact details (phone / email / officeHours). Gated by
+      // config/settings.teacherContactVisibility: 'public' = anyone,
+      // 'students' = any signed-in user (default), 'hidden' = owner/admin
+      // only. Never put contact fields in the teachers doc itself and
+      // expect them to be private — rules cannot filter fields.
+      match /contact/{contactId} {
+        allow read: if isOwnerOf(
+            get(/databases/$(database)/documents/teachers/$(teacherId)).data)
+          || isAdmin()
+          || contactVisibleToCaller();
+        allow create, update, delete: if isOwnerOf(
+            get(/databases/$(database)/documents/teachers/$(teacherId)).data)
+          || isAdmin();
+      }
+    }
+
+    // ------------------------------------------------- teacher_verifications
+    match /teacher_verifications/{docId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isAdmin()
+        && request.resource.data.status in ['pending', 'approved', 'rejected', 'suspended'];
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------- lost_found
+    match /lost_found/{postId} {
+      allow read: if isSignedIn()
+        && (resource.data.status == 'open'
+          || resource.data.ownerUid == request.auth.uid
+          || isAdmin());
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow update, delete: if isAdmin()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      match /reports/{reportId} {
+        allow read: if isAdmin()
+          || (isSignedIn()
+            && get(/databases/$(database)/documents/lost_found/$(postId)).data.ownerUid == request.auth.uid);
+        allow create: if isSignedIn();
+        allow update, delete: if isAdmin();
+      }
+
+      // Claim requests: any signed-in user may file one; only the post
+      // owner and admins may read them (contact details stay private).
+      match /claims/{claimId} {
+        allow read: if isAdmin()
+          || (isSignedIn()
+            && get(/databases/$(database)/documents/lost_found/$(postId)).data.ownerUid == request.auth.uid);
+        allow create: if isSignedIn()
+          && request.resource.data.claimerUid == request.auth.uid;
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // -------------------------------------------------------------- audit_log
+    // Append-only. Admins may write any entry; any signed-in user may
+    // write an entry about their OWN action (actorUid must be their uid),
+    // which is how sign-ups, verification requests and reports are
+    // audited. Never updated or deleted by any client.
+    match /audit_log/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        || (isSignedIn() && request.resource.data.actorUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------- config
+    match /config/settings {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+    // Seeded and rotated ONLY from the Firebase console. Readable only by
+    // an email listed in it (a non-listed caller gets permission-denied,
+    // which the bootstrap treats as "not allowlisted").
+    match /config/admin_allowlist {
+      allow read: if isSignedIn()
+        && request.auth.token.email != null
+        && resource.data.emails != null
+        && request.auth.token.email in resource.data.emails;
+      allow write: if false;
+    }
+
+    // Everything else (including any other /config/* doc) is denied:
+    // there is intentionally no catch-all allow here.
   }
 }

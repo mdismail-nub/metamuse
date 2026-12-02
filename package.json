@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "generate:sample": "node scripts/generate-sample.mjs",
+    "test": "node --test \"tests/*.test.mjs\"",
     "test:excel": "node scripts/test-excel.mjs"
   },
   "dependencies": {

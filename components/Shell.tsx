@@ -2,8 +2,9 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { CalendarDays, GraduationCap, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, Upload, Users, BookOpen, Building2, X } from 'lucide-react';
+import { CalendarDays, GraduationCap, LayoutDashboard, LogOut, Menu, Moon, Settings, Sun, Upload, Users, BookOpen, Building2, DoorOpen, PackageSearch, X } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { getDataMode, isCloudUnavailable, lastCloudError, onCloudError } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 const NAV = [
@@ -11,8 +12,12 @@ const NAV = [
   { href: '/student/routine', label: 'My Routine', icon: CalendarDays, roles: ['student','admin'] },
   { href: '/student/routine', label: 'Weekly Schedule', icon: BookOpen, roles: ['teacher'] },
   { href: '/teacher', label: 'My Classes', icon: BookOpen, roles: ['teacher'] },
+  { href: '/teachers', label: 'Teachers', icon: Users, roles: ['student'] },
+  { href: '/student/free-rooms', label: 'Free Rooms', icon: DoorOpen, roles: ['student'] },
+  { href: '/lost-found', label: 'Lost & Found', icon: PackageSearch, roles: ['admin','teacher','student'] },
   { href: '/admin/departments', label: 'Departments', icon: Building2, roles: ['admin'] },
   { href: '/admin/teachers', label: 'Teachers', icon: Users, roles: ['admin'] },
+  { href: '/admin/rooms', label: 'Rooms', icon: DoorOpen, roles: ['admin'] },
   { href: '/admin/routines', label: 'Routine Management', icon: CalendarDays, roles: ['admin'] },
   { href: '/admin/upload', label: 'Excel Upload', icon: Upload, roles: ['admin'] },
   { href: '/admin/users', label: 'User Management', icon: Users, roles: ['admin'] },
@@ -23,7 +28,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const pathname = usePathname(); const router = useRouter();
   const [dark, setDark] = useState(false); const [open, setOpen] = useState(false);
+  // Cloud-error state: updated via the store's listener so the banner
+  // appears as soon as any cloud operation fails (and clears on recovery).
+  const [cloudError, setCloudError] = useState<string | null>(() => lastCloudError);
+  const dataMode = getDataMode();
   useEffect(() => { setDark(document.documentElement.classList.contains('dark')); }, []);
+  useEffect(() => onCloudError(setCloudError), []);
+  const cloudUnavailable = isCloudUnavailable() || cloudError !== null;
   const toggleDark = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle('dark', next); localStorage.setItem('metamuse-theme', next?'dark':'light'); };
   const items = NAV.filter(n => user && (n.roles as readonly string[]).includes(user.role));
   const sidebar = (
@@ -56,7 +67,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <Link href="/profile" className="text-sm font-medium hover:underline">Profile</Link>
         <button onClick={toggleDark} aria-label="Toggle theme" className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">{dark?<Sun className="h-4 w-4"/>:<Moon className="h-4 w-4"/>}</button>
       </header>
-      <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+      <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        {dataMode === 'local-demo' && (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200" role="status">
+            Local demo mode — data stays in this browser
+          </div>
+        )}
+        {dataMode !== 'local-demo' && cloudUnavailable && (
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200" role="alert">
+            Cloud data unavailable — changes are not saved{cloudError ? `: ${cloudError}` : ''}
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   </div>;
 }
