@@ -10,7 +10,7 @@ export default function ProfilePage() {
   return <Shell><RequireAuth><ProfileInner /></RequireAuth></Shell>;
 }
 function ProfileInner() {
-  const { user, profile, updateProfile } = useAuth();
+  const { user, profile, updateProfile, loading } = useAuth();
   const [db, setDb] = useState<DB | null>(null);
   const [name, setName] = useState(user?.full_name || '');
   const [deptId, setDeptId] = useState(profile?.departmentId ?? user?.department_id ?? '');
@@ -139,7 +139,7 @@ function ProfileInner() {
 
       {isStudent && <>
         <h2 className="pt-2 font-semibold">My placement</h2>
-        {missingPlacement.length > 0 && <p className="text-sm text-amber-700 dark:text-amber-300">Complete your placement to see your schedule. Missing: <b>{missingPlacement.join(', ')}</b>.</p>}
+        {missingPlacement.length > 0 && !loading && <p className="text-sm text-amber-700 dark:text-amber-300">Complete your placement to see your schedule. Missing: <b>{missingPlacement.join(', ')}</b>.</p>}
         <div><Label>Department</Label>
           <Select value={deptId} onChange={e=>{editedRef.current.add('deptId'); editedRef.current.add('sectionName'); setDeptId(e.target.value); setSectionName('');}}>
             <option value="">Select department…</option>
