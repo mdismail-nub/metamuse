@@ -276,16 +276,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // bootstrapFirstAdmin: allowlisted email -> admin, otherwise student;
       // teacher request -> teachers + teacher_verifications docs, 'pending'.
       // A requested 'admin' here is NEVER honoured without the allowlist.
-      await bootstrapFirstAdmin(
-        { uid: fbUser.uid, email: fbUser.email },
-        fullName || fbUser.email || 'User',
-        { requestedRole },
-      );
-      return await loadProfileFor(fbUser);
-    } catch (err) {
-      // Profile creation failed (e.g. rules rejected it): fall back to
-      // loading whatever exists rather than trusting the caller's role.
-      console.warn('[auth] profile bootstrap failed, loading existing profile', err);
+      // Retry the bootstrap: live sign-ups showed it intermittently
+      // failing on the first attempt (a fresh Firestore client still
+      // establishing its connection), which left the user with a
+      // provisional identity and no profile doc — and a placement that
+      // could never be saved. The create is idempotent (an existing doc
+      // is returned untouched), so retrying is safe.
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await bootstrapFirstAdmin(
+            { uid: fbUser.uid, email: fbUser.email },
+            fullName || fbUser.email || 'User',
+            { requestedRole },
+          );
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[auth] profile bootstrap attempt ${attempt + 1} failed`, err);
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        }
+      }
+      if (lastErr) {
+        // Profile creation failed (e.g. rules rejected it): fall back to
+        // loading whatever exists rather than trusting the caller's role.
+        console.warn('[auth] profile bootstrap failed after retries, loading existing profile', lastErr);
+      }
       return await loadProfileFor(fbUser);
     } finally {
       setLoading(false);
