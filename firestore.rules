@@ -1,0 +1,37 @@
+rules_version = '2';
+
+// MetaMuse Firestore rules.
+// Published routines (and their entries) are readable by anyone, so students
+// can view their timetable without signing in. Writes are restricted to
+// signed-in users (admins publish from the app); tighten this to an admin
+// allow-list / custom claim before opening the app to untrusted users.
+// Profiles are readable/writable only by their owner.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /routines/{routineId} {
+      allow read: if resource.data.status == 'published';
+      allow write: if request.auth != null;
+
+      match /entries/{entryId} {
+        allow read: if get(/databases/$(database)/documents/routines/$(routineId)).data.status == 'published';
+        allow write: if request.auth != null;
+      }
+    }
+    match /profiles/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    // Admin-managed reference data: public read, signed-in write (MVP).
+    match /departments/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+    match /courses/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+    match /teachers/{docId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+  }
+}
