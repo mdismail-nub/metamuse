@@ -82,6 +82,9 @@ test('rules: isAdmin + allowlist helpers exist', () => {
 
 test('rules: profile self-update cannot change role or verificationStatus', () => {
   assert.match(rules, /request\.resource\.data\.role == resource\.data\.role/);
+  // A user may not change their own profile email either: it must stay the
+  // verified Auth email (the app never sends email changes).
+  assert.match(rules, /request\.resource\.data\.email == request\.auth\.token\.email/);
   // Null-safe read: plain-student profiles omit verificationStatus entirely,
   // and direct access would error (deny) on a missing field.
   assert.match(
@@ -103,6 +106,9 @@ test('rules: routines — published readable by anyone, writes admin-only', () =
   assert.match(rules, /allow create: if isAdmin\(\) && validRoutine\(request\.resource\.data\)/);
   assert.match(rules, /data\.status in \['draft', 'published', 'archived'\]/);
   assert.match(rules, /data\.version is number/);
+  // Version 0 was accepted until the 2026-12-03 role-matrix review: publish
+  // always assigns version >= 1, so 0 is never legitimate.
+  assert.match(rules, /data\.version >= 1/);
   assert.match(rules, /data\.scopeKey/);
 });
 
@@ -151,6 +157,17 @@ test('rules: optional verificationStatus is read null-safely in profile rules', 
   assert.match(profileBlock, /get\('verificationStatus', null\)/);
   assert.doesNotMatch(profileBlock, /data\.verificationStatus/);
   assert.doesNotMatch(profileBlock, /resource\.data\.verificationStatus/);
+});
+
+test('rules: profile create requires the uid field to match the doc id', () => {
+  // The uid field inside the document must be the caller's own uid; the app
+  // writes it via buildNewProfile. Found by the role-matrix emulator review
+  // 2026-12-03 (a mismatched uid field was previously accepted).
+  const profileBlock = rules.slice(
+    rules.indexOf('match /profiles/{userId}'),
+    rules.indexOf('// -------------------------------------------------------------- routines'),
+  );
+  assert.match(profileBlock, /request\.resource\.data\.uid == userId/);
 });
 
 // ---------------------------------------------- B. emulator tests (opt-in)

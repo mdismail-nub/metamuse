@@ -83,6 +83,10 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.fullName is string
         && request.resource.data.role in ['student', 'admin']
+        // The uid field inside the document must be the caller's own uid:
+        // nothing in the app trusts it (fetchTrustedProfile uses the doc
+        // id), but a mismatched uid field is an impersonation smell.
+        && request.resource.data.uid == userId
         && (request.resource.data.role == 'student' || isAllowlisted())
         && (request.resource.data.role == 'admin'
           // NB: verificationStatus is OPTIONAL on create — a plain student
@@ -100,6 +104,12 @@ service cloud.firestore {
         ]);
       allow update: if isSelf(userId)
         && request.resource.data.role == resource.data.role
+        // A user may NOT change their own profile email: it must stay the
+        // verified Auth email. (The app never sends email changes —
+        // updateProfile/saveOwnProfile only write display + placement
+        // fields — so this blocks impersonation via a direct client call,
+        // e.g. setting your profile email to an admin's.)
+        && request.resource.data.email == request.auth.token.email
         // Same null-safety: existing profiles created before this field
         // existed (or plain-student profiles, which omit it) must still be
         // updatable by their owner.
@@ -126,6 +136,7 @@ service cloud.firestore {
       return data.title is string
         && data.status in ['draft', 'published', 'archived']
         && data.version is number
+        && data.version >= 1
         && data.scopeKey is string;
     }
     match /routines/{routineId} {

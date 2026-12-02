@@ -143,3 +143,68 @@ test('entryOccupiesRoom matches by roomId, or by normalised classroom name', () 
   assert.deepEqual(entriesForRoomOnDay(room301, entries, 'Saturday').map(e => e.id), ['e1', 'e2']);
   assert.deepEqual(entriesForRoomOnDay(room301, entries, 'Friday').map(e => e.id), ['e3']);
 });
+
+// Wednesday 2026-12-02 09:00, Saturday 2026-12-05 10:29 and 12:15 in
+// Asia/Dhaka (UTC+6). Verified: 2026-12-02 is a Wednesday.
+const wed0900 = new Date('2026-12-02T03:00:00Z');
+const sat0859 = new Date('2026-12-05T02:59:00Z');
+const sat1215 = new Date('2026-12-05T06:15:00Z');
+
+// Back-to-back classes in Room 301: 09:00-10:30 then 10:30-12:00, no gap.
+const backToBack = [
+  entry(),
+  entry({ id: 'e4', course_code: 'CSE305', course_name: 'Operating Systems', start_time: '10:30', end_time: '12:00' }),
+];
+
+test('a day with no classes at all (Wednesday): every active room is free all day', () => {
+  assert.equal(campusDayName(wed0900, 'Asia/Dhaka'), 'Wednesday');
+  assert.deepEqual(entriesForRoomOnDay(room301, entries, 'Wednesday'), []);
+  assert.equal(isRoomFree(room301, entries, 9 * 60, 'Wednesday'), true);
+  assert.equal(currentClass(room301, entries, 9 * 60, 'Wednesday'), null);
+  const info = freeRoomsAt([room301, lab1], entries, settings, wed0900);
+  assert.equal(info.length, 2);
+  for (const i of info) {
+    assert.equal(i.freeUntil, '18:00', 'no classes today: free until operating-hours end');
+    assert.equal(i.nextClass, null, 'no classes today: no next class');
+  }
+  // The whole operating day is one free range.
+  const status = roomStatusForDay([room301, lab1], entries, 'Wednesday', settings);
+  for (const s of status) {
+    assert.deepEqual(s.classes, []);
+    assert.deepEqual(s.freeRanges, [{ start: '08:00', end: '18:00' }]);
+  }
+});
+
+test('free at the exact end of the last class: freeUntil is the operating-hours end', () => {
+  assert.equal(isRoomFree(room301, entries, 12 * 60 + 15, 'Saturday'), true);
+  assert.equal(currentClass(room301, entries, 12 * 60 + 15, 'Saturday'), null);
+  const info = freeRoomsAt([room301], entries, settings, sat1215);
+  assert.equal(info[0].freeUntil, '18:00', 'last class ended: free until operating-hours end');
+  assert.equal(info[0].nextClass, null, 'last class ended: no next class today');
+  const status = roomStatusForDay([room301], entries, 'Saturday', settings);
+  assert.deepEqual(status[0].freeRanges.at(-1), { start: '12:15', end: '18:00' });
+});
+
+test('back-to-back classes (end 10:30 / start 10:30): no gap at the boundary', () => {
+  // Before the first class the room is free until it starts.
+  assert.equal(isRoomFree(room301, backToBack, 8 * 60 + 59, 'Saturday'), true);
+  const before = freeRoomsAt([room301], backToBack, settings, sat0859);
+  assert.equal(before[0].freeUntil, '09:00');
+  assert.equal(before[0].nextClass?.course_code, 'CSE301');
+  // AT 10:30 the room is NOT free: half-open intervals make the start
+  // inclusive, so the 10:30 class is already in session. (A "free at
+  // 10:30" expectation would contradict [start, end) — the correct
+  // boundary behaviour is: occupied by the class starting at 10:30.)
+  assert.equal(isRoomFree(room301, backToBack, 10 * 60 + 30, 'Saturday'), false);
+  assert.equal(currentClass(room301, backToBack, 10 * 60 + 30, 'Saturday')?.course_code, 'CSE305');
+  const at = freeRoomsAt([room301], backToBack, settings, sat1030);
+  assert.equal(at[0].freeUntil, '12:00', 'occupied room frees at the current class end');
+  assert.equal(at[0].nextClass, null, 'no class starts after 10:30');
+  // The day status has no free range at the boundary — only before the
+  // first class and after the last.
+  const status = roomStatusForDay([room301], backToBack, 'Saturday', settings);
+  assert.deepEqual(status[0].freeRanges, [
+    { start: '08:00', end: '09:00' },
+    { start: '12:00', end: '18:00' },
+  ]);
+});
