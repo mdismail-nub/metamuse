@@ -24,6 +24,13 @@ const NAV = [
   { href: '/admin/settings', label: 'Settings', icon: Settings, roles: ['admin','teacher','student'] },
 ] as const;
 
+const PUBLIC_NAV = [
+  { href: '/student/routine', label: 'My Routine', icon: CalendarDays },
+  { href: '/teachers', label: 'Teachers', icon: Users },
+  { href: '/lost-found', label: 'Lost & Found', icon: PackageSearch },
+  { href: '/login', label: 'Sign in', icon: LogOut },
+] as const;
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const pathname = usePathname(); const router = useRouter();
@@ -36,7 +43,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => onCloudError(setCloudError), []);
   const cloudUnavailable = isCloudUnavailable() || cloudError !== null;
   const toggleDark = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle('dark', next); localStorage.setItem('metamuse-theme', next?'dark':'light'); };
-  const items = NAV.filter(n => user && (n.roles as readonly string[]).includes(user.role));
+  const items = user
+    ? NAV.filter(n => (n.roles as readonly string[]).includes(user.role))
+    : PUBLIC_NAV;
   const sidebar = (
     <div className="flex h-full flex-col">
       <Link href="/" className="flex items-center gap-2 px-5 py-5">
@@ -52,9 +61,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
       <div className="border-t border-slate-200 p-4 dark:border-slate-800">
-        <p className="truncate text-sm font-medium">{user?.full_name}</p>
-        <p className="truncate text-xs text-slate-500">{user?.email} · {user?.role}</p>
-        <button onClick={()=>{logout(); router.push('/login');}} className="mt-3 flex items-center gap-2 text-sm text-red-600 hover:underline"><LogOut className="h-4 w-4" />Sign out</button>
+        {user ? (<>
+          <p className="truncate text-sm font-medium">{user.full_name}</p>
+          <p className="truncate text-xs text-slate-500">{user.email} · {user.role}</p>
+          <button onClick={()=>{logout(); router.push('/login');}} className="mt-3 flex items-center gap-2 text-sm text-red-600 hover:underline"><LogOut className="h-4 w-4" />Sign out</button>
+        </>) : (
+          <Link href="/login" className="flex items-center gap-2 text-sm font-medium text-blue-600 hover:underline">Sign in to your account →</Link>
+        )}
       </div>
     </div>
   );
@@ -64,7 +77,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="no-print sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <button className="lg:hidden" onClick={()=>setOpen(true)} aria-label="Open menu"><Menu /></button>
-        <Link href="/profile" className="text-sm font-medium hover:underline">Profile</Link>
+        {user ? <Link href="/profile" className="text-sm font-medium hover:underline">Profile</Link> : <Link href="/login" className="text-sm font-medium hover:underline">Sign in</Link>}
         <button onClick={toggleDark} aria-label="Toggle theme" className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">{dark?<Sun className="h-4 w-4"/>:<Moon className="h-4 w-4"/>}</button>
       </header>
       <main className="flex-1 p-4 sm:p-6 lg:p-8">

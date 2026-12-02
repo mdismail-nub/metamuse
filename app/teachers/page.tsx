@@ -89,7 +89,8 @@ function Inner() {
       <div><Label>Department</Label><Select value={dept} onChange={e=>setDept(e.target.value)}><option value="">All departments</option>{depts.map(d=><option key={d} value={d}>{d}</option>)}</Select></div>
       <div><Label>Course</Label><Select value={course} onChange={e=>setCourse(e.target.value)}><option value="">All courses</option>{courses.map(c=><option key={c} value={c}>{c}</option>)}</Select></div>
     </Card>
-    {filtered.length === 0 ? <EmptyState icon={<Users className="h-10 w-10 text-slate-300" />} title="No verified teachers found" body="Try a different search or filter. Teachers appear here only after an admin verifies them." />
+    {teachers === null ? <div className="space-y-3" aria-busy="true"><div className="h-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><div className="h-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><p className="text-sm text-slate-500">Loading teachers…</p></div>
+    : filtered.length === 0 ? <EmptyState icon={<Users className="h-10 w-10 text-slate-300" />} title="No verified teachers found" body="Try a different search or filter. Teachers appear here only after an admin verifies them." />
     : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{filtered.map(t => (
       <Card key={t.id} className="p-5">
         <div className="flex items-start justify-between gap-2">

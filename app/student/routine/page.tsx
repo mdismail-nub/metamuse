@@ -86,6 +86,10 @@ export default function StudentRoutinePage() {
   const placement = useMemo(() => placementFromAuth(profile, user, db), [profile, user, db]);
   const missing = useMemo(() => missingPlacementFields(placement), [placement]);
   const entries = useMemo(() => db ? publishedEntries(db) : [], [db]);
+  // While the database is still loading (db === null), show a skeleton —
+  // never the "No routine published yet" empty state, which flashed
+  // falsely on first load before Firestore/local data arrived.
+  const loading = db === null;
   const myEntries = useMemo(
     () => (missing.length === 0 ? entries.filter(e => entryMatchesPlacement(e, placement, db)) : []),
     [entries, missing, placement, db],
@@ -144,7 +148,8 @@ export default function StudentRoutinePage() {
         {showAll ? ' (all published classes)' : ''}
       </span>
     </div>
-    {entries.length===0 ? <EmptyState icon={<CalendarDays className="h-10 w-10 text-slate-300" />} title="No routine published yet" body="An administrator needs to upload and publish an Excel routine first. Once published, it will appear here instantly." action={<Link href="/admin/upload" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Go to Excel Upload</Link>} />
+    {loading ? <div className="space-y-3" aria-busy="true"><div className="h-8 w-48 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><div className="h-64 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><p className="text-sm text-slate-500">Loading your timetable…</p></div>
+    : entries.length===0 ? <EmptyState icon={<CalendarDays className="h-10 w-10 text-slate-300" />} title="No routine published yet" body="An administrator needs to upload and publish an Excel routine first. Once published, it will appear here instantly." action={<Link href="/admin/upload" className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Go to Excel Upload</Link>} />
     : shown.length===0 ? <EmptyState title={mode==='mine' ? 'No classes in your schedule' : 'No classes match this selection'} body={mode==='mine' ? 'No published routine matches your department, semester and section yet. Check that your profile placement is correct, or browse all routines with the filters above.' : 'Try a different department, semester or section — or clear the filters to see all published classes.'} action={<button onClick={()=>{setDept('');setSem('');setSec('');setMode('mine');}} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Clear filters</button>} />
     : <Timetable entries={shown} showTodayOnly={view==='today'} />}
     <p className="text-xs text-slate-400">Tip: use Print / PDF (Ctrl+P) to save this timetable as a PDF. Week runs {settings.weekStart} – Friday.</p>
