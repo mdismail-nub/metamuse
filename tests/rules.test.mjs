@@ -14,12 +14,17 @@
 //      against the local Firestore emulator. Prerequisites:
 //        - Java (the emulator needs it): https://adoptium.net
 //        - firebase-tools:  npx -y firebase-tools --version
-//        - @firebase/rules-unit-testing as a devDependency. NOTE: v6 of that
-//          package declares peer firebase@^13, while this project pins
-//          firebase@^10, so a plain `npm install -D` fails with ERESOLVE.
-//          Either install with --legacy-peer-deps, or upgrade firebase to
-//          v13 first (a separate decision — not done here), then:
-//            npm install -D @firebase/rules-unit-testing
+//        - @firebase/rules-unit-testing. NOTE: v6 of that package declares
+//          peer firebase@^13, while this project pins firebase@^10, so a
+//          plain `npm install` fails with ERESOLVE — and that broke Vercel
+//          deploys: every deploy after 2026-12-02 failed at `npm install`
+//          (the package was briefly a devDependency, installed with
+//          --legacy-peer-deps). It was REMOVED 2026-12-03 for exactly this
+//          reason. Do NOT re-add it to package.json. If layer B is ever
+//          needed again, install it only in a scratch copy of the repo
+//          (never committed), or upgrade firebase to v13 first (a separate
+//          decision — not done here). The behaviour tests are instead run
+//          by the REST harness (see below), which needs no such dependency.
 //      Then start the emulator in one terminal and run the tests in another:
 //        npx firebase emulators:start --only firestore
 //        FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 METAMUSE_RUN_EMULATOR_TESTS=1 \
@@ -30,7 +35,9 @@
 //   was NOT installed because of the firebase@^13 peer conflict above).
 //   It was made to run 2026-12-02: Temurin JRE 21 downloaded to ~/java,
 //   firebase-tools 15.37 via npx, @firebase/rules-unit-testing installed
-//   with --legacy-peer-deps. Two sandbox quirks remain:
+//   with --legacy-peer-deps — then REMOVED from package.json 2026-12-03
+//   because its firebase@^13 peer broke every Vercel deploy (ERESOLVE).
+//   Two sandbox quirks remain:
 //     1. The emulator MUST start with -Djava.net.preferIPv4Stack=true
 //        (and --host 0.0.0.0); otherwise every data request 503s with
 //        "Network closed for unknown reason" (IPv6 loopback).
