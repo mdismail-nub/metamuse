@@ -25,10 +25,26 @@
 //        FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 METAMUSE_RUN_EMULATOR_TESTS=1 \
 //          node tests/rules.test.mjs
 //
-//   In this VM the emulator could NOT run (no Java; `npx firebase-tools`
-//   timed out downloading; @firebase/rules-unit-testing was NOT installed
-//   because of the firebase@^13 peer conflict above). So layer B is
-//   skipped here and layer A is what actually ran — see the test output.
+//   In this VM the emulator could NOT run at first (no Java;
+//   `npx firebase-tools` timed out downloading; @firebase/rules-unit-testing
+//   was NOT installed because of the firebase@^13 peer conflict above).
+//   It was made to run 2026-12-02: Temurin JRE 21 downloaded to ~/java,
+//   firebase-tools 15.37 via npx, @firebase/rules-unit-testing installed
+//   with --legacy-peer-deps. Two sandbox quirks remain:
+//     1. The emulator MUST start with -Djava.net.preferIPv4Stack=true
+//        (and --host 0.0.0.0); otherwise every data request 503s with
+//        "Network closed for unknown reason" (IPv6 loopback).
+//     2. @firebase/rules-unit-testing v6 still cannot run its emulator
+//        subtests against firebase v10: every context fails with
+//        "Firestore has already been started and its settings can no longer
+//        be changed." Its :securityRules upload endpoint also 503s here.
+//        So the behaviour tests are instead run by /tmp/verify-rules-rest.sh
+//        (REST API + unsigned test JWTs + `Bearer owner` seeding) against
+//        the emulator, which loads firestore.rules at startup — restart
+//        the emulator after editing the rules file. That script caught a
+//        real bug 2026-12-02: direct `.verificationStatus` access in the
+//        profile rules denied plain student sign-ups (see the null-safety
+//        test above). So layer B is what actually ran — see the test output.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,9 +82,11 @@ test('rules: isAdmin + allowlist helpers exist', () => {
 
 test('rules: profile self-update cannot change role or verificationStatus', () => {
   assert.match(rules, /request\.resource\.data\.role == resource\.data\.role/);
+  // Null-safe read: plain-student profiles omit verificationStatus entirely,
+  // and direct access would error (deny) on a missing field.
   assert.match(
     rules,
-    /request\.resource\.data\.verificationStatus == resource\.data\.verificationStatus/,
+    /request\.resource\.data\.get\('verificationStatus', null\) == resource\.data\.get\('verificationStatus', null\)/,
   );
   assert.match(rules, /affectedKeys\(\)\.hasOnly\(\[/);
   // Admin-only role/verificationStatus change path exists.
@@ -121,6 +139,20 @@ test('rules: config/settings readable signed-in, writable admin-only', () => {
   assert.match(rules, /match \/config\/settings \{/);
 });
 
+test('rules: optional verificationStatus is read null-safely in profile rules', () => {
+  // Regression: direct `data.verificationStatus` access ERRORS (denies) when
+  // the field is absent — and a plain student sign-up omits it, as do
+  // pre-existing profiles. The profile create/update rules must use
+  // .get('verificationStatus', null). Found by the emulator test 2026-12-02.
+  const profileBlock = rules.slice(
+    rules.indexOf('match /profiles/{userId}'),
+    rules.indexOf('// -------------------------------------------------------------- routines'),
+  );
+  assert.match(profileBlock, /get\('verificationStatus', null\)/);
+  assert.doesNotMatch(profileBlock, /data\.verificationStatus/);
+  assert.doesNotMatch(profileBlock, /resource\.data\.verificationStatus/);
+});
+
 // ---------------------------------------------- B. emulator tests (opt-in)
 test('emulator: rules behaviour against the local Firestore emulator', async (t) => {
   if (process.env.METAMUSE_RUN_EMULATOR_TESTS !== '1') {
@@ -142,7 +174,7 @@ test('emulator: rules behaviour against the local Firestore emulator', async (t)
   const { doc, setDoc, getDoc, updateDoc, collection, addDoc } = await import('firebase/firestore');
 
   const testEnv = await initializeTestEnvironment({
-    projectId: 'metamuse-rules-test',
+    projectId: 'demo-metamuse-rules',
     firestore: { rules, host: '127.0.0.1', port: 8080 },
   });
   try {

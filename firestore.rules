@@ -85,10 +85,14 @@ service cloud.firestore {
         && request.resource.data.role in ['student', 'admin']
         && (request.resource.data.role == 'student' || isAllowlisted())
         && (request.resource.data.role == 'admin'
-          ? (request.resource.data.verificationStatus == null
-            || request.resource.data.verificationStatus == 'approved')
-          : (request.resource.data.verificationStatus == null
-            || request.resource.data.verificationStatus == 'pending'))
+          // NB: verificationStatus is OPTIONAL on create — a plain student
+          // sign-up omits it entirely (see buildNewProfile). Direct field
+          // access ERRORS on a missing field and denies the write, so read
+          // it null-safely with .get(..., null).
+          ? (request.resource.data.get('verificationStatus', null) == null
+            || request.resource.data.get('verificationStatus', null) == 'approved')
+          : (request.resource.data.get('verificationStatus', null) == null
+            || request.resource.data.get('verificationStatus', null) == 'pending'))
         && request.resource.data.keys().hasOnly([
           'uid', 'fullName', 'email', 'role', 'departmentId',
           'semesterNumber', 'sectionId', 'sectionName', 'photoUrl',
@@ -96,14 +100,17 @@ service cloud.firestore {
         ]);
       allow update: if isSelf(userId)
         && request.resource.data.role == resource.data.role
-        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        // Same null-safety: existing profiles created before this field
+        // existed (or plain-student profiles, which omit it) must still be
+        // updatable by their owner.
+        && request.resource.data.get('verificationStatus', null) == resource.data.get('verificationStatus', null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'fullName', 'email', 'departmentId', 'semesterNumber',
           'sectionId', 'sectionName', 'photoUrl',
         ]);
       allow update: if isAdmin()
         && validRole(request.resource.data.role)
-        && validVerificationStatus(request.resource.data.verificationStatus)
+        && validVerificationStatus(request.resource.data.get('verificationStatus', null))
         && request.resource.data.email is string
         && request.resource.data.fullName is string;
       allow delete: if isAdmin();
@@ -192,12 +199,12 @@ service cloud.firestore {
       allow create: if isOwnerOf(request.resource.data)
         && request.resource.data.verificationStatus == 'pending';
       allow update: if isOwnerOf(resource.data)
-        && request.resource.data.verificationStatus == resource.data.verificationStatus
+        && request.resource.data.get('verificationStatus', null) == resource.data.get('verificationStatus', null)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'designation', 'office', 'officeHours', 'phone', 'coursesTaught',
         ]);
       allow update: if isAdmin()
-        && validVerificationStatus(request.resource.data.verificationStatus);
+        && validVerificationStatus(request.resource.data.get('verificationStatus', null));
       allow delete: if isAdmin();
 
       // Contact details (phone / email / officeHours). Gated by
