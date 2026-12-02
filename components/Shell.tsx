@@ -120,7 +120,11 @@ export function RequireAuth({ children, roles }: { children: React.ReactNode; ro
   // profile load finished on cold navigation, bouncing signed-in users
   // to /login even though their session was valid.
   useEffect(() => { if (!loading && !user) router.replace('/login'); }, [loading, user, router]);
-  if (loading || !user) return <div className="space-y-3"><div className="h-8 w-48 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><div className="h-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /></div>;
+  // Gate ONLY on "no user yet": once a user exists, keep the children
+  // mounted even when loading flips true again (e.g. refreshProfile()
+  // during a profile save). Unmounting here used to wipe the page's local
+  // state — including a just-set "Profile saved." message.
+  if (!user) return <div className="space-y-3"><div className="h-8 w-48 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /><div className="h-40 animate-pulse rounded bg-slate-200 dark:bg-slate-800" /></div>;
   if (roles && !roles.includes(user.role)) return <div className="rounded-xl border p-8 text-center"><h2 className="font-semibold">Access restricted</h2><p className="mt-1 text-sm text-slate-500">This page is for {roles.join(' / ')} accounts. You are signed in as {user.role}.</p></div>;
   return <>{children}</>;
 }
