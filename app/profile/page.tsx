@@ -68,13 +68,32 @@ function ProfileInner() {
     // fields only — role / verificationStatus are stripped there and by
     // the rules). saveOwnProfile() additionally persists the same patch
     // to the local-demo store when a profile doc exists there.
-    updateProfile({ full_name: name, ...patch });
-    try {
+    // Both are awaited: a failed write must surface as an error, never
+    // as "Profile saved." (the old code swallowed a missing profile doc
+    // as success, so placement silently never persisted).
+    const attempt = async () => {
+      await updateProfile({ full_name: name, ...patch });
       await saveOwnProfile(user.id, { full_name: name, ...patch });
+    };
+    try {
+      await attempt();
     } catch (e) {
-      // Local-demo demo logins have no profiles/{uid} doc to update; the
-      // in-memory update above is the best available there.
-      if (!(e instanceof Error && /not found/.test(e.message))) { setError(e instanceof Error ? e.message : String(e)); return; }
+      // Self-heal: a signed-in user whose profile doc was never created
+      // at sign-up (e.g. an interrupted bootstrap) gets it recreated
+      // once, then the save is retried. Anything else is a real error.
+      if (e instanceof Error && /not.?found|no document/i.test(e.message)) {
+        try {
+          const { ensureProfileForNewUser } = await import('@/lib/adminBootstrap');
+          await ensureProfileForNewUser({ uid: user.id, email: user.email }, name || user.email);
+          await attempt();
+        } catch (e2) {
+          setError(e2 instanceof Error ? e2.message : String(e2));
+          return;
+        }
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
     }
     setSaved(true); setMsg('Profile saved.');
   };

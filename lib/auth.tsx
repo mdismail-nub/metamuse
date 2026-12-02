@@ -73,7 +73,7 @@ interface AuthCtx {
   ) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   logout: () => void;
-  updateProfile: (patch: Partial<Profile> & Partial<TrustedProfile>) => void;
+  updateProfile: (patch: Partial<Profile> & Partial<TrustedProfile>) => Promise<void>;
   refreshProfile: () => Promise<TrustedProfile | null>;
 }
 
@@ -88,7 +88,7 @@ const Ctx = createContext<AuthCtx>({
   signUp: async () => {},
   signIn: async () => {},
   logout: () => {},
-  updateProfile: () => {},
+  updateProfile: async () => {},
   refreshProfile: async () => null,
 });
 
@@ -235,7 +235,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Provisional least-privilege identity immediately, so pages that
         // redirect on `user` do not bounce while Firestore loads.
         setUser(provisionalProfile(fbUser));
-        void loadProfileFor(fbUser).finally(() => setLoading(false));
+        void loadProfileFor(fbUser).then(async (p) => {
+          if (!p) {
+            // Self-heal: signed in but no profile doc (e.g. an interrupted
+            // sign-up bootstrap) — create it once from the Auth user
+            // instead of leaving a provisional identity whose placement
+            // can never be saved.
+            try {
+              await ensureAndLoadProfile(fbUser, fbUser.displayName || fbUser.email || 'User');
+            } catch { /* stays provisional; the profile page reports the failure */ }
+          }
+        }).finally(() => setLoading(false));
       });
     }).catch(() => setLoading(false));
     return () => { if (unsubscribe) unsubscribe(); };
@@ -352,8 +362,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const updateProfile: AuthCtx['updateProfile'] = (patch) => {
-    if (!user) return;
+  const updateProfile: AuthCtx['updateProfile'] = async (patch) => {
+    if (!user) throw new Error('Not signed in.');
     // Strip anything that must never be set from the client like this.
     // Role / verificationStatus changes are admin-only (firestore.rules).
     const allowed: Partial<TrustedProfile> = {};
@@ -379,16 +389,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const db = getDb();
     const fbUser = getAuthInstance()?.currentUser ?? firebaseUser;
-    if (!db || !fbUser || Object.keys(allowed).length === 0) return;
-    // Optimistic local update, then re-fetch the truth from Firestore.
+    if (!db || !fbUser) throw new Error('Cloud data unavailable — please try again.');
+    if (Object.keys(allowed).length === 0) return;
+    // Optimistic local update, then the real write; on failure restore the
+    // server truth AND reject, so callers never report a success that did
+    // not happen (previously this was fire-and-forget: a failed write —
+    // e.g. a missing profile doc — looked like a successful save).
     const next = { ...user, ...toLegacyProfile({ uid: fbUser.uid, fullName: allowed.fullName ?? user.full_name, email: user.email, role: user.role, ...allowed }) };
     setUser(next);
-    void updateDoc(doc(db, 'profiles', fbUser.uid), { ...allowed })
-      .then(() => refreshProfile())
-      .catch((err) => {
-        console.warn('[auth] profile update rejected', err);
-        void refreshProfile(); // restore the server truth on failure
-      });
+    try {
+      await updateDoc(doc(db, 'profiles', fbUser.uid), { ...allowed });
+      await refreshProfile();
+    } catch (err) {
+      console.warn('[auth] profile update rejected', err);
+      await refreshProfile(); // restore the server truth on failure
+      throw err;
+    }
   };
 
   return (

@@ -1108,6 +1108,16 @@ export async function saveOwnProfile(uidValue: string, patch: Partial<Profile> &
   }
   const { role: _role, verificationStatus: _vs, id: _id, ...safePatch } = patch as Record<string, unknown>;
   void _role; void _vs; void _id;
+  // The trusted profile document is camelCase (see lib/auth.tsx); legacy
+  // snake_case keys (full_name, department_id, ...) must be translated
+  // before writing, or the write lands under a key the readers — and the
+  // new firestore.rules allow-list — do not recognise.
+  const legacyToCamel: Record<string, string> = {
+    full_name: 'fullName', department_id: 'departmentId',
+    semester_number: 'semesterNumber', section_name: 'sectionName',
+  };
+  const mapped: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(safePatch)) mapped[legacyToCamel[k] ?? k] = v;
   const fs = getDb();
   if (!fs) {
     const db = loadDB();
@@ -1122,7 +1132,7 @@ export async function saveOwnProfile(uidValue: string, patch: Partial<Profile> &
     const ref = doc(fs, 'profiles', uidValue);
     const snap = await getDoc(ref);
     if (!snap.exists()) throw new Error(`Profile "${uidValue}" not found.`);
-    await setDoc(ref, stripUndefined(safePatch as Record<string, unknown>), { merge: true });
+    await setDoc(ref, stripUndefined(mapped), { merge: true });
     clearCloudError();
     return { id: snap.id, ...(snap.data() as Omit<Profile, 'id'>), ...(safePatch as Partial<Profile>) };
   } catch (e) {

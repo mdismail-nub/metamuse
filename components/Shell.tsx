@@ -32,7 +32,7 @@ const PUBLIC_NAV = [
 ] as const;
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { user, logout } = useAuth();
+  const { user, loading, logout } = useAuth();
   const pathname = usePathname(); const router = useRouter();
   const [dark, setDark] = useState(false); const [open, setOpen] = useState(false);
   // Cloud-error state: updated via the store's listener so the banner
@@ -43,9 +43,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => onCloudError(setCloudError), []);
   const cloudUnavailable = isCloudUnavailable() || cloudError !== null;
   const toggleDark = () => { const next = !dark; setDark(next); document.documentElement.classList.toggle('dark', next); localStorage.setItem('metamuse-theme', next?'dark':'light'); };
-  const items = user
-    ? NAV.filter(n => (n.roles as readonly string[]).includes(user.role))
-    : PUBLIC_NAV;
+  // While Firebase is still resolving the session, show skeleton nav —
+  // never the signed-out public nav, which flashed on every reload
+  // before auth resolved and then snapped to the signed-in view.
+  const items = loading
+    ? []
+    : user
+      ? NAV.filter(n => (n.roles as readonly string[]).includes(user.role))
+      : PUBLIC_NAV;
   const sidebar = (
     <div className="flex h-full flex-col">
       <Link href="/" className="flex items-center gap-2 px-5 py-5">
@@ -53,7 +58,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <span className="text-lg font-bold">MetaMuse</span>
       </Link>
       <nav className="flex-1 space-y-1 px-3">
-        {items.map(n => (
+        {loading ? (
+          <div className="space-y-2" aria-busy="true">
+            <div className="h-9 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="h-9 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="h-9 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+          </div>
+        ) : items.map(n => (
           <Link key={n.href+n.label} href={n.href} onClick={()=>setOpen(false)}
             className={cn('flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition', pathname===n.href ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800')}>
             <n.icon className="h-4 w-4" />{n.label}
@@ -61,7 +72,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
       <div className="border-t border-slate-200 p-4 dark:border-slate-800">
-        {user ? (<>
+        {loading ? (
+          <div className="space-y-2" aria-busy="true">
+            <div className="h-4 w-32 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+            <div className="h-3 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+          </div>
+        ) : user ? (<>
           <p className="truncate text-sm font-medium">{user.full_name}</p>
           <p className="truncate text-xs text-slate-500">{user.email} · {user.role}</p>
           <button onClick={()=>{logout(); router.push('/login');}} className="mt-3 flex items-center gap-2 text-sm text-red-600 hover:underline"><LogOut className="h-4 w-4" />Sign out</button>
@@ -77,7 +93,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="flex min-w-0 flex-1 flex-col">
       <header className="no-print sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <button className="lg:hidden" onClick={()=>setOpen(true)} aria-label="Open menu"><Menu /></button>
-        {user ? <Link href="/profile" className="text-sm font-medium hover:underline">Profile</Link> : <Link href="/login" className="text-sm font-medium hover:underline">Sign in</Link>}
+        {loading ? <span className="h-4 w-16 animate-pulse rounded bg-slate-200 dark:bg-slate-800" aria-busy="true" />
+        : user ? <Link href="/profile" className="text-sm font-medium hover:underline">Profile</Link> : <Link href="/login" className="text-sm font-medium hover:underline">Sign in</Link>}
         <button onClick={toggleDark} aria-label="Toggle theme" className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">{dark?<Sun className="h-4 w-4"/>:<Moon className="h-4 w-4"/>}</button>
       </header>
       <main className="flex-1 p-4 sm:p-6 lg:p-8">
